@@ -79,7 +79,8 @@ input:focus-visible,button:focus-visible,select:focus-visible{outline:2px solid 
 .tabs button[aria-current="page"]{background:var(--accent-soft);color:var(--accent)}
 .tabs .cnt{display:inline-block;min-width:18px;padding:0 5px;margin-left:4px;border-radius:99px;background:var(--bad);color:#fff;font-size:11px;line-height:18px}
 
-.camwrap{position:relative;height:210px;border-radius:10px;overflow:hidden;background:#0b0f0e}
+.camwrap{position:relative;height:clamp(280px,44vh,420px);border-radius:10px;overflow:hidden;background:#0b0f0e}
+.camwrap.big{height:68vh}
 .camwrap video{width:100%;height:100%;object-fit:cover;display:block}
 .camwrap .frame{position:absolute;inset:22% 12%;border:2px solid rgba(255,255,255,.85);border-radius:8px;pointer-events:none;box-shadow:0 0 0 999px rgba(0,0,0,.28)}
 .camwrap .off{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;color:#9fb3ae;font-size:14px;text-align:center;padding:16px}
@@ -182,6 +183,12 @@ input:focus-visible,button:focus-visible,select:focus-visible{outline:2px solid 
   body.pr-rcp .rcpt hr{border-top-color:#000}
   body.pr-rcp .rcpt .muted,body.pr-rcp .rcpt .small{color:#000}
 }
+.actlock{position:fixed;inset:0;z-index:300;background:var(--bg);color:var(--fg);overflow:auto;padding-block:max(16px,env(safe-area-inset-top,0px)) 24px;padding-left:max(16px,env(safe-area-inset-left,0px));padding-right:max(16px,env(safe-area-inset-right,0px))}
+.actlock .box{max-width:460px;margin:0 auto;display:flex;flex-direction:column;gap:10px}
+.actlock textarea{width:100%;min-height:84px;padding:10px 12px;border-radius:10px;border:1px solid var(--line);background:var(--surface);color:var(--fg);font:14px/1.4 ui-monospace,Menlo,Consolas,monospace;resize:vertical}
+.actid{font:700 22px/1.2 ui-monospace,Menlo,Consolas,monospace;letter-spacing:.06em;word-break:break-all;background:var(--accent-soft);border-radius:12px;padding:12px 14px;user-select:all}
+.actbar{background:var(--note);color:var(--note-fg);padding:8px 14px;font-size:13px;display:flex;gap:10px;align-items:center;justify-content:space-between}
+.actbar button{border:1px solid currentColor;background:transparent;color:inherit;border-radius:8px;padding:4px 10px;font-weight:600;cursor:pointer;min-height:32px}
 </style>
 </head>
 <body>
@@ -205,8 +212,18 @@ input:focus-visible,button:focus-visible,select:focus-visible{outline:2px solid 
       <div class="frame" id="frame" hidden></div>
       <div class="off" id="camOff">Kamera mati. Tekan Nyalakan kamera lalu arahkan ke barcode produk.</div>
     </div>
+    <div class="small muted" id="camStat" role="status" style="min-height:1.3em"></div>
+    <div class="row" id="camTools" hidden>
+      <button class="btn ghost sm" id="torchBtn" type="button" hidden>Senter</button>
+      <label class="small muted grow" id="zoomLab" hidden style="display:flex;align-items:center;gap:8px">Zoom <input id="zoomR" type="range" style="flex:1;min-width:0" aria-label="Zoom kamera"></label>
+    </div>
+    <form class="row" id="codeForm" autocomplete="off">
+      <input id="codeIn" type="text" inputmode="numeric" class="grow" placeholder="Barcode tidak terbaca? Ketik angkanya" aria-label="Ketik kode barcode" style="min-width:0">
+      <button class="btn ghost" type="submit">Tambah</button>
+    </form>
     <div class="row">
       <button class="btn grow" id="camBtn" type="button">Nyalakan kamera</button>
+      <button class="btn ghost" id="sizeBtn" type="button" aria-pressed="false">Perbesar</button>
     </div>
     <div class="err" id="camErr" hidden></div>
   </section>
@@ -216,6 +233,7 @@ input:focus-visible,button:focus-visible,select:focus-visible{outline:2px solid 
 <nav class="tabs" id="tabs" aria-label="Menu utama"></nav>
 <div class="toast" id="toast" hidden role="status"></div>
 
+<script src="config.js" onerror="void 0"></script>
 <script>
 (function(){
   var KEY='kasirscan.v1';
@@ -336,7 +354,7 @@ input:focus-visible,button:focus-visible,select:focus-visible{outline:2px solid 
   function needXlsx(){return lib('xlsx','https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js')}
 
   /* ---------- kamera + barcode ---------- */
-  var cam={on:false,paused:false,det:null,reader:null,timer:null,last:'',lastT:0};
+  var cam={on:false,paused:false,det:null,reader:null,timer:null,last:'',lastT:0,track:null,caps:{},pend:false,tick:0,hang:0,busy:false,ms:0,rvfc:0,cand:'',candT:0,fail:0,noNative:false,torch:false};
   var vid=$('vid');
   var audioCtx=null;
   function beep(){
@@ -353,7 +371,58 @@ input:focus-visible,button:focus-visible,select:focus-visible{outline:2px solid 
     $('camBtn').textContent=cam.on?'Matikan kamera':'Nyalakan kamera';
     $('camBtn').className='btn grow'+(cam.on?' plain':'');
     $('camOff').hidden=cam.on;$('frame').hidden=!cam.on;
+    camStatus();
   }
+  function camStatus(note){
+    var e=$('camStat');if(!e)return;
+    if(!cam.on){e.textContent='';return}
+    e.style.color='';
+    if(S.pending&&!note){e.textContent='Kode '+S.pending.code+' belum terdaftar. Daftarkan di bawah, atau lanjut scan barang lain.';return}
+    e.textContent=(note||'Siap memindai. Dekatkan barcode 10 sampai 20 cm, tahan sebentar, dan pastikan cahaya cukup.')+' ['+(cam.det?'pemindai bawaan'+(cam.ms?', '+Math.round(cam.ms)+' ms':''):'pemindai cadangan')+']';
+  }
+  function camTune(stream){
+    var tr=stream.getVideoTracks&&stream.getVideoTracks()[0];cam.track=tr||null;cam.caps={};cam.torch=false;
+    var tb=$('torchBtn'),zr=$('zoomR'),zl=$('zoomLab'),tools=$('camTools');
+    tb.hidden=true;zr.hidden=true;zl.hidden=true;tools.hidden=true;
+    if(!tr)return;
+    try{cam.caps=tr.getCapabilities?tr.getCapabilities():{}}catch(e){cam.caps={}}
+    /* fokus otomatis terus-menerus: penyebab utama barcode sulit terbaca */
+    try{
+      if(cam.caps.focusMode&&cam.caps.focusMode.indexOf('continuous')>-1)tr.applyConstraints({advanced:[{focusMode:'continuous'}]}).catch(function(){});
+    }catch(e){}
+    tr.addEventListener('ended',function(){if(cam.on)restartCam()});
+    if(cam.caps.torch){tb.hidden=false;tb.textContent='Senter'}
+    if(cam.caps.zoom&&cam.caps.zoom.max>cam.caps.zoom.min){
+      zr.min=cam.caps.zoom.min;zr.max=Math.min(cam.caps.zoom.max,cam.caps.zoom.min+4);zr.step=cam.caps.zoom.step||0.1;zr.value=cam.caps.zoom.min;
+      zr.hidden=false;zl.hidden=false;
+    }
+    tools.hidden=tb.hidden&&zr.hidden;
+  }
+  $('torchBtn').addEventListener('click',function(){
+    if(!cam.track)return;
+    cam.torch=!cam.torch;
+    try{cam.track.applyConstraints({advanced:[{torch:cam.torch}]}).catch(function(){cam.torch=false})}catch(e){cam.torch=false}
+    $('torchBtn').textContent=cam.torch?'Matikan senter':'Senter';
+  });
+  $('zoomR').addEventListener('input',function(e){
+    if(!cam.track)return;
+    try{cam.track.applyConstraints({advanced:[{zoom:parseFloat(e.target.value)}]}).catch(function(){})}catch(err){}
+  });
+  $('sizeBtn').addEventListener('click',function(){
+    var w=document.querySelector('.camwrap'),big=!w.classList.contains('big');
+    w.classList.toggle('big',big);
+    $('sizeBtn').textContent=big?'Perkecil':'Perbesar';
+    $('sizeBtn').setAttribute('aria-pressed',String(big));
+    try{localStorage.setItem('kasirscan.camBig',big?'1':'0')}catch(e){}
+  });
+  try{if(localStorage.getItem('kasirscan.camBig')==='1'){document.querySelector('.camwrap').classList.add('big');$('sizeBtn').textContent='Perkecil';$('sizeBtn').setAttribute('aria-pressed','true')}}catch(e){}
+  function restartCam(){stopCam();setTimeout(startCam,300)}
+  /* kamera bisa membeku saat HP terkunci atau aplikasi pindah; hidupkan lagi saat kembali */
+  document.addEventListener('visibilitychange',function(){
+    if(document.hidden||!cam.on)return;
+    var t=cam.track;
+    if(!t||t.readyState!=='live'||vid.paused){restartCam()}
+  });
   function camFail(e){
     cam.on=false;stopStream();
     var n=e&&e.name;
@@ -364,12 +433,22 @@ input:focus-visible,button:focus-visible,select:focus-visible{outline:2px solid 
   }
   function stopStream(){
     clearTimeout(cam.timer);
+    try{if(cam.rvfc&&vid.cancelVideoFrameCallback)vid.cancelVideoFrameCallback(cam.rvfc)}catch(e){}
+    cam.rvfc=0;cam.busy=false;cam.pend=false;
     try{if(cam.reader)cam.reader.reset()}catch(e){}
     cam.reader=null;
     var s=vid.srcObject;if(s&&s.getTracks)s.getTracks().forEach(function(t){t.stop()});
     vid.srcObject=null;
   }
   function stopCam(){cam.on=false;cam.paused=false;stopStream();camUi()}
+  function openStream(){
+    var hi={video:{facingMode:{ideal:'environment'},width:{ideal:1280},height:{ideal:720},frameRate:{ideal:30}},audio:false};
+    return navigator.mediaDevices.getUserMedia(hi).catch(function(e){
+      if(e&&(e.name==='OverconstrainedError'||e.name==='NotReadableError'||e.name==='AbortError'))
+        return navigator.mediaDevices.getUserMedia({video:true,audio:false});
+      throw e;
+    });
+  }
   function startCam(){
     camMsg('');
     if(!window.isSecureContext||!navigator.mediaDevices||!navigator.mediaDevices.getUserMedia){
@@ -377,33 +456,81 @@ input:focus-visible,button:focus-visible,select:focus-visible{outline:2px solid 
     }
     $('camBtn').disabled=true;$('camBtn').textContent='Membuka kamera…';
     var done=function(){$('camBtn').disabled=false;camUi()};
-    if('BarcodeDetector' in window){
-      var want=['ean_13','ean_8','upc_a','upc_e','code_128','code_39','itf','qr_code'];
+    cam.fail=0;
+    if('BarcodeDetector' in window&&!cam.noNative){
+      var want=['ean_13','ean_8','upc_a','upc_e','code_128'];
       var fm=window.BarcodeDetector.getSupportedFormats?window.BarcodeDetector.getSupportedFormats():Promise.resolve(want);
       fm.then(function(sup){
         var use=want.filter(function(f){return sup.indexOf(f)>-1});
         cam.det=new window.BarcodeDetector({formats:use.length?use:undefined});
-        return navigator.mediaDevices.getUserMedia({video:{facingMode:{ideal:'environment'},width:{ideal:1280}},audio:false});
+        return openStream();
       }).then(function(stream){
-        vid.srcObject=stream;return vid.play();
-      }).then(function(){cam.on=true;cam.paused=!!S.pending;loop()}).catch(camFail).then(done);
+        vid.srcObject=stream;camTune(stream);return vid.play();
+      }).then(function(){cam.on=true;cam.paused=false;cam.tick=Date.now();try{cam.det.detect(vid).catch(function(){})}catch(e){}loop()}).catch(camFail).then(done);
     }else{
+      cam.det=null;
       lib('zxing','https://cdn.jsdelivr.net/npm/@zxing/library@0.21.3/umd/index.min.js').then(function(){
-        cam.reader=new window.ZXing.BrowserMultiFormatReader();
-        return cam.reader.decodeFromConstraints({video:{facingMode:{ideal:'environment'}},audio:false},vid,function(result){
+        var Z=window.ZXing,hints=new Map();
+        try{
+          hints.set(Z.DecodeHintType.TRY_HARDER,true);
+          hints.set(Z.DecodeHintType.POSSIBLE_FORMATS,[Z.BarcodeFormat.EAN_13,Z.BarcodeFormat.EAN_8,Z.BarcodeFormat.UPC_A,Z.BarcodeFormat.UPC_E,Z.BarcodeFormat.CODE_128]);
+        }catch(e){}
+        cam.reader=new Z.BrowserMultiFormatReader(hints,80);
+        return cam.reader.decodeFromConstraints({video:{facingMode:{ideal:'environment'},width:{ideal:1280},height:{ideal:720},frameRate:{ideal:30}},audio:false},vid,function(result){
           if(result&&!cam.paused)onCode(result.getText());
         });
-      }).then(function(){cam.on=true;cam.paused=!!S.pending}).catch(camFail).then(done);
+      }).then(function(){
+        var st=vid.srcObject;if(st)camTune(st);
+        cam.on=true;cam.paused=false;
+      }).catch(camFail).then(done);
     }
   }
-  function loop(){
-    if(!cam.on||!cam.det)return;
-    function next(){cam.timer=setTimeout(loop,140)}
-    if(!cam.paused&&vid.readyState>=2){
-      cam.det.detect(vid).then(function(r){if(r&&r.length&&!cam.paused)onCode(r[0].rawValue)}).catch(function(){}).then(next);
-    }else next();
+  /* satu deteksi per frame video, tanpa jeda buatan; kalau deteksi masih berjalan, frame itu dilewati */
+  function nextFrame(){
+    if(!cam.on||cam.pend)return;
+    cam.pend=true;
+    if(vid.requestVideoFrameCallback){cam.rvfc=vid.requestVideoFrameCallback(loop)}
+    else{cam.timer=setTimeout(loop,30)}
   }
-  $('camBtn').addEventListener('click',function(){cam.on?stopCam():startCam()});
+  function loop(){
+    cam.pend=false;cam.tick=Date.now();
+    if(!cam.on||!cam.det)return;
+    if(cam.busy||cam.paused||vid.readyState<2){nextFrame();return}
+    cam.busy=true;var t0=performance.now(),fin=false;
+    /* penjaga: kalau pemindai bawaan tidak pernah membalas, lepaskan kunci supaya tidak macet selamanya */
+    var guard=setTimeout(function(){
+      if(fin)return;fin=true;cam.busy=false;cam.hang++;
+      if(cam.hang>=3){cam.hang=0;camStatus('Pemindai macet, memulai ulang kamera…');restartCam()}else nextFrame();
+    },1500);
+    var p;
+    try{p=cam.det.detect(vid)}catch(e){p=Promise.reject(e)}
+    p.then(function(r){
+      cam.fail=0;cam.hang=0;
+      var dt=performance.now()-t0;cam.ms=cam.ms?cam.ms*.8+dt*.2:dt;
+      if(r&&r.length&&!cam.paused)onCode(r[0].rawValue);
+    }).catch(function(){
+      /* pemindai bawaan HP kadang ada tetapi tidak bekerja; setelah gagal berulang, pindah ke pemindai cadangan */
+      cam.fail++;
+      if(cam.fail>=20&&!cam.noNative){cam.noNative=true;camMsg('Pemindai bawaan HP tidak merespons. Berpindah ke pemindai cadangan, butuh internet.');restartCam();return 'stop'}
+    }).then(function(x){
+      clearTimeout(guard);
+      if(fin)return;fin=true;cam.busy=false;
+      if(x!=='stop')nextFrame();
+    });
+  }
+  /* pengawas: kalau gambar kamera berhenti atau putaran pembacaan mati, pulihkan sendiri tanpa perlu pindah menu */
+  var wd={t:-1,n:0};
+  setInterval(function(){
+    if(!cam.on||document.hidden)return;
+    var ct=vid.currentTime;
+    if(ct===wd.t){
+      wd.n++;
+      if(vid.paused){try{var pr=vid.play();if(pr&&pr.catch)pr.catch(function(){})}catch(e){}}
+      if(wd.n>=4){wd.n=0;wd.t=-1;camStatus('Gambar kamera berhenti, memulai ulang…');restartCam();return}
+    }else{wd.t=ct;wd.n=0}
+    if(cam.det&&Date.now()-cam.tick>3000){cam.pend=false;cam.busy=false;nextFrame()}
+  },1000);
+    $('camBtn').addEventListener('click',function(){cam.on?stopCam():startCam()});
 
   /* keranjang: menolak jumlah di atas stok */
   function unitsInCart(p){
@@ -424,14 +551,39 @@ input:focus-visible,button:focus-visible,select:focus-visible{outline:2px solid 
   function onCode(code){
     code=String(code||'').trim();if(!code)return;
     var now=Date.now();
-    if(code===cam.last&&now-cam.lastT<2000){cam.lastT=now;return}
+    if(code===cam.last&&now-cam.lastT<700){cam.lastT=now;return}
+    var p=byCode(code);
+    if(!p){
+      /* kode yang belum dikenal harus terbaca 2 kali berturut-turut, supaya salah baca tidak memunculkan kartu pendaftaran */
+      if(cam.cand!==code||now-cam.candT>1500){cam.cand=code;cam.candT=now;return}
+      cam.cand='';
+    }
     cam.last=code;cam.lastT=now;
     beep();
-    var p=byCode(code);
-    if(p){addToCart(p);S.last={name:p.name,price:p.price};S.pending=null;S.receipt=null;render()}
-    else{cam.paused=true;S.pending={code:code,name:'',price:0,cost:0,stockStr:'',link:''};S.last=null;render()}
+    if(p){
+      var okAdd=addToCart(p);
+      if(okAdd){S.last={name:p.name,price:p.price};S.receipt=null}
+      var o=S.pending;if(o&&!o.name&&!(o.price>0)&&!o.link)S.pending=null;
+      render();
+      camStatus(okAdd?'Terbaca: '+p.name+'. Arahkan ke barang berikutnya.':'Terbaca: '+p.name+', tetapi tidak bisa ditambah (stok tidak cukup).');
+    }else{
+      var cur=S.pending;
+      /* jangan menimpa kartu yang sedang diisi pengguna */
+      if(cur&&cur.code!==code&&(cur.name||cur.price>0||cur.link))return;
+      if(!cur||cur.code!==code)S.pending={code:code,name:'',price:0,cost:0,stockStr:'',link:''};
+      S.last=null;render();
+      try{window.scrollTo(0,0)}catch(e){}
+    }
   }
-  function resumeScan(){S.pending=null;cam.paused=false;cam.last='';render()}
+  $('codeForm').addEventListener('submit',function(e){
+    e.preventDefault();
+    var inp=$('codeIn'),code=inp.value.replace(/\s+/g,'');
+    if(!code)return;
+    cam.last='';cam.cand=code;cam.candT=Date.now();
+    inp.value='';
+    onCode(code);
+  });
+  function resumeScan(){S.pending=null;cam.paused=false;cam.last='';render();camStatus()}
   function savePending(){
     var o=S.pending;if(!o)return;
     var p;
@@ -444,7 +596,7 @@ input:focus-visible,button:focus-visible,select:focus-visible{outline:2px solid 
       if(String(o.stockStr).trim()!=='')p.stock=digits(o.stockStr);
       store.products.push(p);if(tracked(p))logMove(p,'awal',p.stock,'Stok awal');
     }
-    save();addToCart(p);S.last={name:p.name,price:p.price};S.pending=null;cam.paused=false;cam.last='';
+    save();addToCart(p);S.last={name:p.name,price:p.price};S.pending=null;cam.paused=false;cam.last='';cam.cand='';
     render();toast(p.name+' tersimpan dan masuk keranjang');
   }
 
@@ -458,6 +610,24 @@ input:focus-visible,button:focus-visible,select:focus-visible{outline:2px solid 
     }else{var q=(S.cart[key]||0)+d;if(q<=0)delete S.cart[key];else S.cart[key]=q}
     render();
   }
+  /* pindah 1 satuan dari satu baris ke baris unit lain (Satuan atau kemasan); harga ikut berganti */
+  function moveUnit(key,toPack){
+    var sk=splitKey(key),p=byId(sk.id);if(!p||!S.cart[key])return;
+    var q=S.cart[key];
+    if(q<=1)delete S.cart[key];else S.cart[key]=q-1;
+    if(!addToCart(p,toPack))S.cart[key]=q;
+    S.receipt=null;render();
+  }
+  function unitChips(x){
+    var packs=x.p.packs||[];if(!packs.length)return null;
+    var opts=[{pack:null,label:'Satuan'}].concat(packs.map(function(k){return{pack:k,label:k.name}}));
+    return h('div',{class:'chips',style:'margin-top:6px'},opts.map(function(o){
+      var on=(o.pack?o.pack.id:'')===(x.pack?x.pack.id:'');
+      return h('button',{type:'button',class:'chip','aria-pressed':String(on),
+        'aria-label':on?'Satuan saat ini: '+o.label:'Pindahkan 1 '+x.p.name+' ke '+o.label,
+        onclick:function(){if(!on)moveUnit(x.key,o.pack)}},o.label);
+    }));
+  }
   function filtered(){var q=S.q.trim().toLowerCase();return store.products.filter(function(p){return!q||p.name.toLowerCase().indexOf(q)>-1})}
   function stockLine(p){
     if(!tracked(p))return null;
@@ -468,16 +638,29 @@ input:focus-visible,button:focus-visible,select:focus-visible{outline:2px solid 
     return t?h('span',{class:'s num'},'Grosir ≥'+t.min+': '+rp(t.price)):null;
   }
   function tile(p){
+    var packs=p.packs||[],dus=S.unit==='dus'&&packs.length>0,k0=dus?packs[0]:null;
     var n=sum(Object.keys(S.cart).filter(function(k){return splitKey(k).id===p.id}),function(k){return S.cart[k]});
-    var main=h('button',{class:'tile',disabled:tracked(p)&&p.stock<=0,onclick:function(){if(addToCart(p)){S.receipt=null;render()}}},
+    var main=h('button',{class:'tile',disabled:tracked(p)&&p.stock<=0,onclick:function(){if(addToCart(p,k0)){S.receipt=null;render()}}},
       h('span',{class:'av',style:'--h:'+hue(p.name)},(p.name.trim().charAt(0)||'?').toUpperCase()),
-      h('span',{class:'tt'},h('span',{class:'n'},p.name),h('span',{class:'p num'},rp(p.price)),tierLine(p),stockLine(p)),
+      h('span',{class:'tt'},h('span',{class:'n'},p.name),
+        h('span',{class:'p num'},k0?rp(k0.price)+' / '+k0.name.toLowerCase()+' (isi '+k0.qty+')':rp(p.price)),
+        k0?null:tierLine(p),stockLine(p)),
       n?h('span',{class:'q num'},'×'+n):null);
-    var packs=p.packs||[];
     if(!packs.length)return main;
-    return h('div',{class:'tilebox'},main,h('div',{class:'packs'},packs.map(function(k){
-      return h('button',{type:'button',class:'pk',onclick:function(){if(addToCart(p,k)){S.receipt=null;render()}}},'+ '+k.name+' · '+rp(k.price));
+    var btns=dus?[{pack:null,label:'+ Satuan · '+rp(p.price)}].concat(packs.slice(1).map(function(k){return{pack:k,label:'+ '+k.name+' · '+rp(k.price)}}))
+      :packs.map(function(k){return{pack:k,label:'+ '+k.name+' · '+rp(k.price)}});
+    return h('div',{class:'tilebox'},main,h('div',{class:'packs'},btns.map(function(o){
+      return h('button',{type:'button',class:'pk',onclick:function(){if(addToCart(p,o.pack)){S.receipt=null;render()}}},o.label);
     })));
+  }
+  function unitMode(){
+    if(!store.products.some(function(p){return(p.packs||[]).length}))return null;
+    return h('div',{class:'chips',style:'margin:8px 0','aria-label':'Satuan jual'},
+      h('span',{class:'small muted',style:'align-self:center'},'Jual per:'),
+      [['sat','Satuan'],['dus','Dus / pak']].map(function(o){
+        var on=(S.unit||'sat')===o[0];
+        return h('button',{type:'button',class:'chip','aria-pressed':String(on),onclick:function(){S.unit=o[0];render()}},o[1]);
+      }));
   }
   function drawGrid(){
     var g=$('grid');if(!g)return;g.replaceChildren();
@@ -776,7 +959,7 @@ input:focus-visible,button:focus-visible,select:focus-visible{outline:2px solid 
       h('div',{class:'row'},h('h2',{class:'grow'},'Keranjang'),h('button',{class:'btn plain sm',onclick:function(){resetCart();render()}},'Kosongkan')),
       h('div',null,items.map(function(x){
         return h('div',{class:'line'},
-          h('div',{class:'grow'},h('div',{style:'font-weight:600;overflow-wrap:anywhere'},x.name),h('div',{class:'small muted num'},rp(x.price)+(x.tier?' · harga grosir':''))),
+          h('div',{class:'grow'},h('div',{style:'font-weight:600;overflow-wrap:anywhere'},x.name),h('div',{class:'small muted num'},rp(x.price)+(x.pack?' per '+x.pack.name.toLowerCase()+' (isi '+x.pack.qty+')':'')+(x.tier?' · harga grosir':'')),unitChips(x)),
           h('div',{class:'qty'},
             h('button',{'aria-label':'Kurangi '+x.name,onclick:function(){changeQty(x.key,-1)}},'−'),
             h('span',{class:'num'},x.q),
@@ -817,7 +1000,7 @@ input:focus-visible,button:focus-visible,select:focus-visible{outline:2px solid 
     put(root,receiptCard(),lastCard(),pendingCard(),cartCard(),
       h('section',{class:'card','aria-label':'Produk'},
         h('div',{class:'row'},h('h2',{class:'grow'},'Produk'),h('span',{class:'small muted'},store.products.length+' item')),
-        h('input',{id:'q',type:'search',placeholder:'Cari produk tanpa scan','aria-label':'Cari produk',value:S.q,oninput:function(e){S.q=e.target.value;drawGrid()}}),
+        unitMode(),h('input',{id:'q',type:'search',placeholder:'Cari produk tanpa scan','aria-label':'Cari produk',value:S.q,oninput:function(e){S.q=e.target.value;drawGrid()}}),
         h('div',{id:'grid'})));
     drawGrid();drawPay();
   }
@@ -1645,10 +1828,163 @@ input:focus-visible,button:focus-visible,select:focus-visible{outline:2px solid 
         S.tab=t[0];S.delSale=null;S.delProd=null;S.delExp=null;S.payDebt=null;S.pending=null;S.receipt=null;render();window.scrollTo(0,0);
       }},t[1],(t[0]==='piutang'&&n)?h('span',{class:'cnt num'},n):((t[0]==='stok'&&nh)?h('span',{class:'cnt num'},nh):null)));
     });
-    drawHero();
+    if(S.tab==='produk'){var ac=actCard();if(ac)root.append(ac)}
+    drawHero();camStatus();
   }
   $('today').textContent=new Date().toLocaleDateString('id-ID',{weekday:'long',day:'numeric',month:'long',year:'numeric'});
-  camUi();render();
+
+  /* ---------- aktivasi per HP (opsional) ----------
+     Aktif hanya jika ada config.js berisi kunci publik. Kode aktivasi adalah tanda tangan digital
+     (ECDSA P-256) atas "kode perangkat + tanggal berakhir". Kunci publik boleh terlihat orang;
+     kode hanya bisa dibuat oleh pemegang kunci pribadi (halaman generator milik penjual). */
+  var CFG=window.KASIR_CONFIG||{},ACTON=!!(CFG.pub&&CFG.pub.kty);
+  var ACT_KEY='kasirscan.act',EPOCH=Date.UTC(2026,0,1),LIFE=99999;
+  var act={a:null,days:null,state:null,panel:null,bar:null};
+  function actLoad(){try{return JSON.parse(localStorage.getItem(ACT_KEY))||{}}catch(e){return{}}}
+  function actSave(a){try{localStorage.setItem(ACT_KEY,JSON.stringify(a))}catch(e){}}
+  function actNewId(){
+    var A='ABCDEFGHJKLMNPQRSTUVWXYZ23456789',b=new Uint8Array(12),r='';
+    crypto.getRandomValues(b);
+    for(var i=0;i<12;i++){r+=A[b[i]%32];if(i%4===3&&i<11)r+='-'}
+    return r;
+  }
+  function b64u(t){
+    t=t.replace(/-/g,'+').replace(/_/g,'/');while(t.length%4)t+='=';
+    var bin=atob(t),u=new Uint8Array(bin.length);for(var i=0;i<bin.length;i++)u[i]=bin.charCodeAt(i);return u;
+  }
+  function actParse(code){var m=/^(\d{1,6})[.]([A-Za-z0-9_-]{80,100})$/.exec(String(code||'').replace(/\s+/g,''));return m?{days:parseInt(m[1],10),sig:m[2]}:null}
+  function actVerify(code,id){
+    var c=actParse(code);if(!c)return Promise.resolve(null);
+    return crypto.subtle.importKey('jwk',CFG.pub,{name:'ECDSA',namedCurve:'P-256'},false,['verify'])
+      .then(function(k){return crypto.subtle.verify({name:'ECDSA',hash:'SHA-256'},k,b64u(c.sig),new TextEncoder().encode('kasirscan|'+id+'|'+c.days))})
+      .then(function(ok){return ok?c.days:null}).catch(function(){return null});
+  }
+  function actEndText(days){return new Date(EPOCH+days*864e5).toLocaleDateString('id-ID',{day:'numeric',month:'long',year:'numeric',timeZone:'UTC'})}
+  /* tanggal terbesar yang pernah terlihat dipakai agar mundur-mundurin jam HP tidak memperpanjang masa aktif */
+  function actCompute(a){
+    var now=Math.max(Date.now(),a.seen||0),today=Math.floor((now-EPOCH)/864e5);
+    var grace=CFG.graceDays==null?5:CFG.graceDays,td=CFG.trialDays==null?0:CFG.trialDays;
+    if(act.days!=null){
+      if(act.days>=LIFE)return{m:'ok',life:true};
+      var left=act.days-today;
+      if(left>=0)return{m:left<=7?'warn':'ok',left:left,end:act.days};
+      if(-left<=grace)return{m:'grace',left:grace+left,end:act.days};
+      return{m:'lock',why:'expired',end:act.days};
+    }
+    if(td>0&&a.trial){var used=Math.floor((now-a.trial)/864e5);return used<td?{m:'trial',left:td-used}:{m:'lock',why:'trial'}}
+    return{m:'lock',why:'new'};
+  }
+  function actUnlockPage(){
+    Array.prototype.forEach.call(document.body.children,function(el){if(el!==act.panel)el.removeAttribute('inert')});
+  }
+  function actClosePanel(){
+    if(act.panel){act.panel.remove();act.panel=null}
+    actUnlockPage();
+  }
+  function actOpenPanel(canClose,busy){
+    actClosePanel();
+    var st=act.state||{},a=act.a||{},msg;
+    if(busy)msg='Memeriksa aktivasi…';
+    else if(canClose)msg='Masukkan kode aktivasi baru untuk memperpanjang.';
+    else if(st.why==='expired')msg='Masa aktivasi berakhir pada '+actEndText(st.end)+'. Masukkan kode aktivasi baru untuk melanjutkan.';
+    else if(st.why==='trial')msg='Masa coba sudah habis. Masukkan kode aktivasi untuk melanjutkan.';
+    else if(st.why==='secure')msg='Aktivasi hanya bisa berjalan jika aplikasi dibuka lewat alamat https. Buka aplikasi dari alamat resminya, bukan dari file.';
+    else msg='Aplikasi ini perlu diaktifkan di HP ini. Kirim kode perangkat di bawah ini ke penjual, lalu masukkan kode aktivasi yang Anda terima.';
+    var kids=[h('h1',{style:'font-family:var(--font-d);font-size:22px;margin:8px 0 0'},'Aktivasi Kasir Scan'),h('p',{style:'margin:0'},msg)];
+    if(!busy&&st.why!=='secure'){
+      var ta=h('textarea',{id:'actCode','aria-label':'Kode aktivasi',placeholder:'Tempel kode aktivasi di sini',autocapitalize:'off',autocomplete:'off',spellcheck:'false'});
+      var err=h('div',{class:'err',id:'actErr',role:'alert',hidden:true});
+      var phone=String(CFG.contact||'').replace(/\D/g,'');
+      kids.push(
+        h('span',{class:'label'},'Kode perangkat'),
+        h('div',{class:'actid'},a.id||''),
+        h('div',{class:'row'},
+          h('button',{type:'button',class:'btn ghost grow',onclick:function(){
+            try{navigator.clipboard.writeText(a.id).then(function(){toast('Kode perangkat disalin')},function(){toast('Tekan lama kode lalu pilih Salin')})}catch(e){toast('Tekan lama kode lalu pilih Salin')}
+          }},'Salin kode'),
+          phone?h('a',{class:'btn grow',target:'_blank',rel:'noopener',href:'https://wa.me/'+phone+'?text='+encodeURIComponent('Halo, saya minta kode aktivasi Kasir Scan. Kode perangkat: '+a.id)},'Kirim ke penjual'):null),
+        h('span',{class:'label'},'Kode aktivasi'),ta,err,
+        h('button',{type:'button',class:'btn block',onclick:function(){
+          var code=ta.value.replace(/\s+/g,'');
+          if(!code){err.textContent='Tempel kode aktivasi dulu.';err.hidden=false;return}
+          actVerify(code,a.id).then(function(d){
+            if(d==null){err.textContent='Kode salah atau bukan untuk HP ini. Periksa kembali, atau minta kode baru ke penjual.';err.hidden=false;return}
+            var keep=act.days;act.days=d;var s2=actCompute(act.a);
+            if(s2.m==='lock'){act.days=keep;err.textContent='Kode ini sudah berakhir pada '+actEndText(d)+'. Minta kode baru ke penjual.';err.hidden=false;return}
+            act.a.code=code;actSave(act.a);actApply();
+            toast(act.state.life?'Aktivasi berhasil (seumur hidup)':'Aktivasi berhasil, berlaku sampai '+actEndText(d));
+          });
+        }},'Aktifkan'));
+      if(canClose)kids.push(h('button',{type:'button',class:'btn plain',onclick:actClosePanel},'Tutup'));
+      kids.push(h('p',{class:'small muted',style:'margin:0'},'Data penjualan tetap aman di HP ini selama aplikasi terkunci.'));
+    }
+    var el=h('div',{class:'actlock',role:'dialog','aria-modal':'true','aria-label':'Aktivasi'},h('div',{class:'box'},kids));
+    document.body.append(el);act.panel=el;
+    Array.prototype.forEach.call(document.body.children,function(c){if(c!==el)c.setAttribute('inert','')});
+    try{stopCam()}catch(e){}
+  }
+  function actBar(st){
+    if(act.bar){act.bar.remove();act.bar=null}
+    var txt=null;
+    if(st.m==='trial')txt='Masa coba: sisa '+st.left+' hari.';
+    else if(st.m==='warn')txt=st.left===0?'Aktivasi berakhir hari ini.':'Aktivasi berakhir '+st.left+' hari lagi.';
+    else if(st.m==='grace')txt='Aktivasi sudah berakhir. Aplikasi terkunci dalam '+st.left+' hari. Hubungi penjual.';
+    if(!txt)return;
+    act.bar=h('div',{class:'actbar',role:'status'},h('span',null,txt),h('button',{type:'button',onclick:function(){actOpenPanel(true)}},'Masukkan kode'));
+    document.body.insertBefore(act.bar,document.body.firstChild);
+  }
+  function actApply(){
+    var st=actCompute(act.a);act.state=st;
+    if(st.m==='lock'){if(act.bar){act.bar.remove();act.bar=null}actOpenPanel(false);return}
+    actClosePanel();actBar(st);
+    if(typeof render==='function')render();
+  }
+  function actTick(){
+    if(!ACTON||!act.a)return;
+    act.a.seen=Math.max(act.a.seen||0,Date.now());actSave(act.a);
+    var was=act.state&&act.state.m,st=actCompute(act.a);
+    if(!act.state||st.m!==was||st.left!==act.state.left)actApply();
+  }
+  function actCard(){
+    if(!ACTON||!act.a||!act.state)return null;
+    var st=act.state,line;
+    if(st.life)line='Aktif seumur hidup.';
+    else if(st.m==='trial')line='Masa coba, sisa '+st.left+' hari.';
+    else if(st.end!=null)line='Berlaku sampai '+actEndText(st.end)+(st.m==='grace'?' (sudah berakhir, masa tenggang)':'')+'.';
+    else line='Belum aktif.';
+    return h('section',{class:'card','aria-label':'Aktivasi'},
+      h('h2',null,'Aktivasi'),
+      h('p',{style:'margin:4px 0 10px'},line),
+      h('span',{class:'label'},'Kode perangkat'),
+      h('div',{class:'actid',style:'font-size:18px;margin:6px 0 10px'},act.a.id),
+      h('button',{type:'button',class:'btn ghost',onclick:function(){actOpenPanel(true)}},'Masukkan kode baru'));
+  }
+  function actBoot(){
+    if(!ACTON)return;
+    act.state={m:'lock',why:'new'};
+    if(!window.crypto||!crypto.subtle){act.a={id:''};act.state={m:'lock',why:'secure'};actOpenPanel(false);return}
+    actOpenPanel(false,true);
+    var a=actLoad();if(!a.id)a.id=actNewId();act.a=a;
+    var m=/[#&]aktif=([^&\s]+)/.exec(location.hash||''),p=Promise.resolve(),flash='';
+    if(m){
+      var cand=decodeURIComponent(m[1]);
+      try{history.replaceState(null,'',location.pathname+location.search)}catch(e){}
+      p=actVerify(cand,a.id).then(function(d){if(d!=null){a.code=cand;flash='Kode dari link dipakai.'}else flash='Kode pada link tidak cocok untuk HP ini.'});
+    }
+    p.then(function(){return a.code?actVerify(a.code,a.id):null}).then(function(d){
+      act.days=d;
+      var now=Date.now();a.seen=Math.max(a.seen||0,now);
+      if(act.days==null&&(CFG.trialDays||0)>0&&!a.trial)a.trial=now;
+      actSave(a);actApply();
+      if(flash&&act.state.m!=='lock')toast(flash);
+    });
+    setInterval(actTick,300000);
+    /* link aktivasi yang ditekan saat aplikasi sudah terbuka: muat ulang supaya kode dibaca */
+    window.addEventListener('hashchange',function(){if(/[#&]aktif=/.test(location.hash))location.reload()});
+    document.addEventListener('visibilitychange',function(){if(!document.hidden)actTick()});
+  }
+
+  camUi();render();actBoot();
 })();
 </script>
 <script>
