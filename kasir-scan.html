@@ -282,6 +282,8 @@ input:focus-visible,button:focus-visible,select:focus-visible{outline:2px solid 
   function save(){try{localStorage.setItem(KEY,JSON.stringify(store))}catch(e){}}
   function byId(id){return store.products.find(function(p){return p.id===id})}
   function byCode(c){return store.products.find(function(p){return p.code===c})}
+  /* kode dus 14 angka (GTIN-14 / ITF-14): angka pertama = jenis kemasan, 12 angka berikutnya = kode satuan tanpa angka cek */
+  function ean13of(d12){var t=0;for(var i=0;i<12;i++)t+=(+d12.charAt(i))*(i%2?3:1);return d12+((10-t%10)%10)}
   function hue(s){var n=0;for(var i=0;i<s.length;i++)n=(n*31+s.charCodeAt(i))%360;return n}
   function tracked(p){return p.stock!=null&&!isNaN(p.stock)}
 
@@ -456,7 +458,7 @@ input:focus-visible,button:focus-visible,select:focus-visible{outline:2px solid 
     var done=function(){$('camBtn').disabled=false;camUi()};
     cam.fail=0;
     if('BarcodeDetector' in window&&!cam.noNative){
-      var want=['ean_13','ean_8','upc_a','upc_e','code_128'];
+      var want=['ean_13','ean_8','upc_a','upc_e','code_128','itf','code_39'];
       var fm=window.BarcodeDetector.getSupportedFormats?window.BarcodeDetector.getSupportedFormats():Promise.resolve(want);
       fm.then(function(sup){
         var use=want.filter(function(f){return sup.indexOf(f)>-1});
@@ -471,7 +473,7 @@ input:focus-visible,button:focus-visible,select:focus-visible{outline:2px solid 
         var Z=window.ZXing,hints=new Map();
         try{
           hints.set(Z.DecodeHintType.TRY_HARDER,true);
-          hints.set(Z.DecodeHintType.POSSIBLE_FORMATS,[Z.BarcodeFormat.EAN_13,Z.BarcodeFormat.EAN_8,Z.BarcodeFormat.UPC_A,Z.BarcodeFormat.UPC_E,Z.BarcodeFormat.CODE_128]);
+          hints.set(Z.DecodeHintType.POSSIBLE_FORMATS,[Z.BarcodeFormat.EAN_13,Z.BarcodeFormat.EAN_8,Z.BarcodeFormat.UPC_A,Z.BarcodeFormat.UPC_E,Z.BarcodeFormat.CODE_128,Z.BarcodeFormat.ITF,Z.BarcodeFormat.CODE_39]);
         }catch(e){}
         cam.reader=new Z.BrowserMultiFormatReader(hints,80);
         return cam.reader.decodeFromConstraints({video:{facingMode:{ideal:'environment'},width:{ideal:1280},height:{ideal:720},frameRate:{ideal:30}},audio:false},vid,function(result){
@@ -552,7 +554,8 @@ input:focus-visible,button:focus-visible,select:focus-visible{outline:2px solid 
     code=String(code||'').trim();if(!code)return;
     var now=Date.now();
     if(code===cam.last&&now-cam.lastT<700){cam.lastT=now;return}
-    var p=byCode(code);
+    var p=byCode(code),carton=null;
+    if(!p&&/^\d{14}$/.test(code)){var u=byCode(ean13of(code.slice(1,13)));if(u){p=u;carton=(u.packs||[])[0]||false}}
     if(!p){
       /* kode yang belum dikenal harus terbaca 2 kali berturut-turut, supaya salah baca tidak memunculkan kartu pendaftaran */
       if(cam.cand!==code||now-cam.candT>1500){cam.cand=code;cam.candT=now;return}
@@ -560,12 +563,16 @@ input:focus-visible,button:focus-visible,select:focus-visible{outline:2px solid 
     }
     cam.last=code;cam.lastT=now;
     beep();
+    if(p&&carton===false){
+      camStatus('Kode dus terbaca untuk '+p.name+', tetapi kemasan dus belum diatur. Buka menu Produk, Atur kemasan.');
+      return;
+    }
     if(p){
-      var okAdd=addToCart(p);
-      if(okAdd){S.last={name:p.name,price:p.price};S.receipt=null}
+      var okAdd=addToCart(p,carton||null);
+      if(okAdd){S.last={name:p.name+(carton?' ('+carton.name+')':''),price:carton?carton.price:p.price};S.receipt=null}
       var o=S.pending;if(o&&!o.name&&!(o.price>0)&&!o.link)S.pending=null;
       render();
-      camStatus(okAdd?'Terbaca: '+p.name+'. Arahkan ke barang berikutnya.':'Terbaca: '+p.name+', tetapi tidak bisa ditambah (stok tidak cukup).');
+      camStatus(okAdd?'Terbaca: '+p.name+(carton?' ('+carton.name+')':'')+'. Arahkan ke barang berikutnya.':'Terbaca: '+p.name+', tetapi tidak bisa ditambah (stok tidak cukup).');
     }else{
       var cur=S.pending;
       /* jangan menimpa kartu yang sedang diisi pengguna */
