@@ -883,7 +883,7 @@ input:focus-visible,button:focus-visible,select:focus-visible{outline:2px solid 
     var s=S.receipt;if(!s)return null;
     var sh=store.shop||{},paid=s.paid!=null?s.paid:s.total;
     return h('section',{class:'card',id:'rcptCard','aria-label':'Struk'},
-      h('div',{class:'row'},h('h2',{class:'grow'},'Struk'),h('button',{class:'btn plain sm noprint',onclick:function(){S.receipt=null;render()}},'Tutup')),
+      h('div',{class:'row'},h('h2',{class:'grow'},'Struk'),h('button',{type:'button',class:'btn ghost sm noprint',onclick:function(){sayReceipt(s)}},'🔊 Bacakan'),h('button',{class:'btn plain sm noprint',onclick:function(){S.receipt=null;render()}},'Tutup')),
       h('div',{class:'rcpt'},
         h('div',{class:'c'},h('b',null,sh.name||'Toko'),sh.addr?h('div',{class:'small muted'},sh.addr):null,sh.phone?h('div',{class:'small muted'},sh.phone):null),
         h('hr'),
@@ -945,6 +945,48 @@ input:focus-visible,button:focus-visible,select:focus-visible{outline:2px solid 
     var m=store.debts.concat(store.sales).filter(function(x){return(x.name||x.cust||'').trim().toLowerCase()===n&&x.phone});
     return m.length?m[m.length-1].phone:'';
   }
+  /* ---------- suara untuk pembeli (teks ke suara bawaan HP) ---------- */
+  var SAT=['nol','satu','dua','tiga','empat','lima','enam','tujuh','delapan','sembilan','sepuluh','sebelas'];
+  function terbilang(n){
+    n=Math.floor(Math.abs(n));
+    if(n<12)return SAT[n];
+    if(n<20)return terbilang(n-10)+' belas';
+    if(n<100)return terbilang(Math.floor(n/10))+' puluh'+(n%10?' '+terbilang(n%10):'');
+    if(n<200)return 'seratus'+(n%100?' '+terbilang(n%100):'');
+    if(n<1000)return terbilang(Math.floor(n/100))+' ratus'+(n%100?' '+terbilang(n%100):'');
+    if(n<2000)return 'seribu'+(n%1000?' '+terbilang(n%1000):'');
+    if(n<1e6)return terbilang(Math.floor(n/1000))+' ribu'+(n%1000?' '+terbilang(n%1000):'');
+    if(n<1e9)return terbilang(Math.floor(n/1e6))+' juta'+(n%1e6?' '+terbilang(n%1e6):'');
+    return terbilang(Math.floor(n/1e9))+' miliar'+(n%1e9?' '+terbilang(n%1e9):'');
+  }
+  function say(text){
+    if(!('speechSynthesis' in window)||typeof SpeechSynthesisUtterance==='undefined'){toast('HP ini belum mendukung suara');return}
+    try{
+      var ss=window.speechSynthesis;ss.cancel();
+      var u=new SpeechSynthesisUtterance(text);u.lang='id-ID';u.rate=.95;
+      var vs=ss.getVoices()||[],v=vs.filter(function(x){return/^id([-_]|$)/i.test(x.lang)})[0];
+      if(v)u.voice=v;else if(vs.length)toast('Suara Bahasa Indonesia belum terpasang di HP (Pengaturan > Text-to-speech)');
+      ss.speak(u);
+    }catch(e){toast('Suara tidak bisa diputar')}
+  }
+  function sayCart(){
+    var items=cartItems();if(!items.length)return;
+    var c=calcCart(),parts=items.map(function(x){return terbilang(x.q)+' '+(x.pack?x.pack.name.toLowerCase()+' '+x.p.name:x.name)});
+    var t='Pembelian: '+parts.join(', ')+'. ';
+    if(c.disc>0)t+='Diskon '+terbilang(c.disc)+' rupiah. ';
+    t+='Total '+terbilang(c.total)+' rupiah.';
+    var paid=S.paid?digits(S.paid):0;
+    if(paid>=c.total&&paid>0)t+=' Uang diterima '+terbilang(paid)+' rupiah. Kembalian '+(paid>c.total?terbilang(paid-c.total)+' rupiah.':'tidak ada.');
+    say(t);
+  }
+  function sayReceipt(s){
+    var paid=s.paid!=null?s.paid:s.total;
+    var t='Total belanja '+terbilang(s.total)+' rupiah.';
+    if(s.paid!=null)t+=' Uang diterima '+terbilang(paid)+' rupiah. Kembalian '+(paid>s.total?terbilang(paid-s.total)+' rupiah.':'tidak ada.');
+    t+=' Terima kasih.';
+    say(t);
+  }
+
   function cartCard(){
     var items=cartItems();if(!items.length)return null;
     var c=calcCart(),total=c.total,quick=[];
@@ -989,6 +1031,7 @@ input:focus-visible,button:focus-visible,select:focus-visible{outline:2px solid 
       h('div',{class:'pad',role:'group','aria-label':'Keypad uang diterima'},keys.map(function(k){
         return h('button',{type:'button',class:(k==='C'||k==='B')?'fn':'','aria-label':k==='C'?'Hapus semua':k==='B'?'Hapus satu angka':k,onclick:function(){key(k)}},k==='B'?'⌫':k);
       })),
+      h('button',{type:'button',class:'btn ghost',onclick:sayCart},'🔊 Bacakan ke pembeli'),
       h('button',{class:'btn block',onclick:function(){pay(false)}},'Bayar'),
       h('button',{class:'btn warn',id:'debtBtn',onclick:function(){pay(true)}},'Catat piutang'),
       h('p',{class:'small muted',style:'margin:0'},'Piutang: isi nama pelanggan, masukkan uang muka (kalau ada) lewat keypad, lalu tekan Catat piutang.'));
