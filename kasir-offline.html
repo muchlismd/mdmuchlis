@@ -291,6 +291,9 @@ input:focus-visible,button:focus-visible,select:focus-visible{outline:2px solid 
   function tracked(p){return p.stock!=null&&!isNaN(p.stock)}
 
   /* kas: penjualan tunai + pembayaran piutang - kas keluar */
+  var METODE={tunai:'Tunai',transfer:'Transfer',qris:'QRIS'};
+  function mOf(s){return s.method&&METODE[s.method]?s.method:'tunai'}
+  function nonCash(s){return mOf(s)!=='tunai'}
   function cashOf(s){return s.cash!=null?s.cash:s.total}
   function allPays(){var a=[];store.debts.forEach(function(d){d.payments.forEach(function(p){if(!p.noCash)a.push({t:p.t,amount:p.amount})})});return a}
   function debtPaid(d){return sum(d.payments,function(p){return p.amount})}
@@ -344,7 +347,7 @@ input:focus-visible,button:focus-visible,select:focus-visible{outline:2px solid 
   function startOfDay(t){var d=new Date(t);d.setHours(0,0,0,0);return d.getTime()}
   function dayKey(t){var d=new Date(t);return d.getFullYear()+'-'+(d.getMonth()+1)+'-'+d.getDate()}
   function fmtDT(t){return new Date(t).toLocaleString('id-ID',{day:'2-digit',month:'2-digit',year:'numeric',hour:'2-digit',minute:'2-digit'})}
-  function resetCart(){S.cart={};S.ord={};S.paid='';S.disc=0;S.cust='';S.phone=''}
+  function resetCart(){S.cart={};S.ord={};S.method='tunai';S.paid='';S.disc=0;S.cust='';S.phone=''}
 
   /* ---------- skrip tambahan (PDF dan Excel) dimuat saat dibutuhkan ---------- */
   function loadScript(src){return new Promise(function(res,rej){var s=document.createElement('script');s.src=src;s.onload=res;s.onerror=function(){rej(new Error('load'))};document.head.append(s)})}
@@ -681,6 +684,7 @@ input:focus-visible,button:focus-visible,select:focus-visible{outline:2px solid 
   function setText(id,t){var e=$(id);if(e)e.textContent=t}
   function drawPay(){
     var c=calcCart(),total=c.total,has=!!S.paid,paid=has?digits(S.paid):total;
+    if((S.method||'tunai')!=='tunai'){has=false;paid=total}
     var sr=$('subRow'),dr=$('discRow');
     if(sr)sr.hidden=!(c.disc>0);if(dr)dr.hidden=!(c.disc>0);
     setText('subV',rp(c.sub));setText('discV','- '+rp(c.disc));setText('totV',rp(total));
@@ -721,15 +725,19 @@ input:focus-visible,button:focus-visible,select:focus-visible{outline:2px solid 
         payments:dp>0?[{id:uid(),t:t,amount:dp}]:[]};
       sale.debtId=debt.id;store.debts.push(debt);
     }else{
-      var paid=S.paid?digits(S.paid):total;
-      if(paid<total){toast('Uang diterima kurang '+rp(total-paid));return}
-      sale.paid=paid;sale.cash=total;
+      var m=S.method||'tunai';
+      if(m!=='tunai'){sale.method=m;sale.paid=total;sale.cash=0}
+      else{
+        var paid=S.paid?digits(S.paid):total;
+        if(paid<total){toast('Uang diterima kurang '+rp(total-paid));return}
+        sale.paid=paid;sale.cash=total;
+      }
     }
     store.sales.push(sale);
     items.forEach(function(x){changeStock(x.p,-x.q*x.per,'jual',sale.no)});
     save();resetCart();S.last=null;S.receipt=sale;S.wa=sale.phone||'';
     render();window.scrollTo(0,0);
-    toast(asDebt?'Piutang dicatat atas nama '+cust:'Tersimpan. Kembalian '+rp(sale.paid-total));
+    toast(asDebt?'Piutang dicatat atas nama '+cust:(nonCash(sale)?'Tersimpan. Dibayar lewat '+METODE[sale.method]:'Tersimpan. Kembalian '+rp(sale.paid-total)));
   }
   function lastCard(){
     if(!S.last)return null;
@@ -752,6 +760,7 @@ input:focus-visible,button:focus-visible,select:focus-visible{outline:2px solid 
     if(s.disc>0){L.push('Subtotal: '+rp(s.sub));L.push('Diskon: -'+rp(s.disc))}
     L.push('Total: '+rp(s.total));
     if(s.debtId){L.push('Dibayar: '+rp(paid));L.push('Sisa piutang: '+rp(s.total-paid))}
+    else if(nonCash(s)){L.push('Dibayar lewat '+METODE[mOf(s)])}
     else{L.push('Bayar: '+rp(paid));L.push('Kembali: '+rp(paid-s.total))}
     L.push('------------------------');
     L.push('Terima kasih sudah berbelanja.');
@@ -813,6 +822,7 @@ input:focus-visible,button:focus-visible,select:focus-visible{outline:2px solid 
     if(s.disc>0){p('Subtotal',rp(s.sub));p('Diskon','-'+rp(s.disc))}
     p('TOTAL',rp(s.total),1);
     if(s.debtId){p('Dibayar',rp(paid));p('Sisa piutang',rp(s.total-paid),1)}
+    else if(nonCash(s)){p('Bayar',METODE[mOf(s)])}
     else{p('Bayar',rp(paid));p('Kembali',rp(paid-s.total))}
     L.push({t:dash});c('Terima kasih');
     return L;
@@ -914,6 +924,8 @@ input:focus-visible,button:focus-visible,select:focus-visible{outline:2px solid 
         s.debtId
           ?[h('div',{class:'rl'},h('span',{class:'muted'},'Dibayar'),h('span',{class:'num'},rp(paid))),
             h('div',{class:'rl'},h('span',{class:'muted'},'Sisa piutang'),h('b',{class:'num'},rp(s.total-paid)))]
+          :nonCash(s)
+          ?[h('div',{class:'rl'},h('span',{class:'muted'},'Bayar'),h('b',null,METODE[mOf(s)]))]
           :[h('div',{class:'rl'},h('span',{class:'muted'},'Bayar'),h('span',{class:'num'},rp(paid))),
             h('div',{class:'rl'},h('span',{class:'muted'},'Kembali'),h('b',{class:'num'},rp(paid-s.total)))],
         h('hr'),
@@ -989,17 +1001,48 @@ input:focus-visible,button:focus-visible,select:focus-visible{outline:2px solid 
     if(c.disc>0)t+='Diskon '+terbilang(c.disc)+' rupiah. ';
     t+='Total '+terbilang(c.total)+' rupiah.';
     var paid=S.paid?digits(S.paid):0;
-    if(paid>=c.total&&paid>0)t+=' Uang diterima '+terbilang(paid)+' rupiah. Kembalian '+(paid>c.total?terbilang(paid-c.total)+' rupiah.':'tidak ada.');
+    if((S.method||'tunai')!=='tunai')t+=' Pembayaran lewat '+METODE[S.method]+'.';
+    else if(paid>=c.total&&paid>0)t+=' Uang diterima '+terbilang(paid)+' rupiah. Kembalian '+(paid>c.total?terbilang(paid-c.total)+' rupiah.':'tidak ada.');
     say(t);
   }
   function sayReceipt(s){
     var paid=s.paid!=null?s.paid:s.total;
     var t='Total belanja '+terbilang(s.total)+' rupiah.';
-    if(s.paid!=null)t+=' Uang diterima '+terbilang(paid)+' rupiah. Kembalian '+(paid>s.total?terbilang(paid-s.total)+' rupiah.':'tidak ada.');
+    if(nonCash(s))t+=' Dibayar lewat '+METODE[mOf(s)]+'.';
+    else if(s.paid!=null)t+=' Uang diterima '+terbilang(paid)+' rupiah. Kembalian '+(paid>s.total?terbilang(paid-s.total)+' rupiah.':'tidak ada.');
     t+=' Terima kasih.';
     say(t);
   }
 
+  function payInfo(mode,total){
+    var sh=store.shop||{},kids=[];
+    if(mode==='qris'){
+      kids.push(sh.qris?h('img',{src:sh.qris,alt:'QRIS toko',style:'display:block;max-width:min(280px,100%);margin:0 auto 8px;background:#fff;border-radius:8px'})
+        :h('div',null,'Gambar QRIS belum diunggah. Unggah di menu Produk, Profil toko.'));
+      kids.push(h('div',null,'Tunjukkan QRIS ke pembeli. Minta pembeli membayar ',h('b',{class:'num'},rp(total)),'. Tekan Bayar setelah uang masuk.'));
+    }else{
+      kids.push(h('div',null,sh.bank?['Transfer ke: ',h('b',{style:'overflow-wrap:anywhere'},sh.bank)]:'Rekening belum diisi. Isi di menu Produk, Profil toko.'));
+      kids.push(h('div',null,'Minta pembeli mentransfer ',h('b',{class:'num'},rp(total)),'. Tekan Bayar setelah uang masuk.'));
+    }
+    return h('div',{class:'note'},kids);
+  }
+  function qrisPick(file){
+    if(!file)return;
+    var fr=new FileReader();
+    fr.onload=function(){
+      var im=new Image();
+      im.onload=function(){
+        var sc=Math.min(1,700/Math.max(im.width,im.height)),cv=document.createElement('canvas');
+        cv.width=Math.round(im.width*sc);cv.height=Math.round(im.height*sc);
+        var cx=cv.getContext('2d');cx.fillStyle='#fff';cx.fillRect(0,0,cv.width,cv.height);cx.drawImage(im,0,0,cv.width,cv.height);
+        try{store.shop.qris=cv.toDataURL('image/jpeg',.9);save();render();toast('Gambar QRIS disimpan')}
+        catch(e){toast('Gambar QRIS tidak bisa disimpan')}
+      };
+      im.onerror=function(){toast('File bukan gambar')};
+      im.src=fr.result;
+    };
+    fr.readAsDataURL(file);
+  }
   function cartCard(){
     var items=cartItems();if(!items.length)return null;
     var c=calcCart(),total=c.total,quick=[];
@@ -1007,6 +1050,7 @@ input:focus-visible,button:focus-visible,select:focus-visible{outline:2px solid 
     [50000,100000].forEach(function(v){if(v>total&&quick.indexOf(v)<0)quick.push(v)});
     quick.sort(function(a,b){return a-b});quick=quick.slice(0,4);
     var keys=['1','2','3','4','5','6','7','8','9','C','0','B'];
+    var mode=S.method||'tunai',nc=mode!=='tunai';
     return h('section',{class:'card','aria-label':'Keranjang'},
       h('div',{class:'row'},h('h2',{class:'grow'},'Keranjang'),h('button',{class:'btn plain sm',onclick:function(){resetCart();render()}},'Kosongkan')),
       h('div',null,items.map(function(x){
@@ -1032,22 +1076,28 @@ input:focus-visible,button:focus-visible,select:focus-visible{outline:2px solid 
             onchange:function(){render()}}),
           [['rp','Rp'],['pct','%']].map(function(k){
             return h('button',{type:'button',class:'chip','aria-pressed':String(S.discType===k[0]),onclick:function(){S.discType=k[0];if(k[0]==='pct'&&S.disc>100)S.disc=100;render()}},k[1])}))),
+      h('div',{class:'chips','aria-label':'Cara bayar'},
+        h('span',{class:'small muted',style:'align-self:center'},'Bayar dengan:'),
+        Object.keys(METODE).map(function(k){
+          return h('button',{type:'button',class:'chip','aria-pressed':String(mode===k),onclick:function(){S.method=k;if(k!=='tunai')S.paid='';render()}},METODE[k]);
+        })),
+      nc?payInfo(mode,total):null,
       h('div',{class:'paybox'},
         h('div',{class:'prow sm',id:'subRow',hidden:!(c.disc>0)},h('span',null,'Subtotal'),h('b',{class:'pv num',id:'subV'},rp(c.sub))),
         h('div',{class:'prow sm',id:'discRow',hidden:!(c.disc>0)},h('span',null,'Diskon'),h('b',{class:'pv num',id:'discV'},'- '+rp(c.disc))),
         h('div',{class:'prow'},h('span',null,'Total belanja'),h('b',{class:'pv big num',id:'totV'},rp(total))),
         h('div',{class:'prow'},h('span',null,'Uang diterima',h('em',{class:'hint',id:'payHint',style:'font-style:normal'})),h('b',{class:'pv num',id:'payDisp'})),
         h('div',{class:'prow'},h('span',{id:'chgLab'},'Kembalian'),h('b',{class:'pv big num',id:'chg'}))),
-      h('div',{class:'chips'},
+      nc?null:h('div',{class:'chips'},
         h('button',{class:'chip',onclick:function(){S.paid='';drawPay()}},'Uang pas'),
         quick.map(function(v){return h('button',{class:'chip num',onclick:function(){S.paid=String(v);drawPay()}},rp(v))})),
-      h('div',{class:'pad',role:'group','aria-label':'Keypad uang diterima'},keys.map(function(k){
+      nc?null:h('div',{class:'pad',role:'group','aria-label':'Keypad uang diterima'},keys.map(function(k){
         return h('button',{type:'button',class:(k==='C'||k==='B')?'fn':'','aria-label':k==='C'?'Hapus semua':k==='B'?'Hapus satu angka':k,onclick:function(){key(k)}},k==='B'?'⌫':k);
       })),
       h('button',{type:'button',class:'btn ghost',onclick:sayCart},'🔊 Bacakan ke pembeli'),
-      h('button',{class:'btn block',onclick:function(){pay(false)}},'Bayar'),
-      h('button',{class:'btn warn',id:'debtBtn',onclick:function(){pay(true)}},'Catat piutang'),
-      h('p',{class:'small muted',style:'margin:0'},'Piutang: isi nama pelanggan, masukkan uang muka (kalau ada) lewat keypad, lalu tekan Catat piutang.'));
+      h('button',{class:'btn block',onclick:function(){pay(false)}},nc?'Sudah masuk, Bayar':'Bayar'),
+      nc?null:h('button',{class:'btn warn',id:'debtBtn',onclick:function(){pay(true)}},'Catat piutang'),
+      nc?null:h('p',{class:'small muted',style:'margin:0'},'Piutang: isi nama pelanggan, masukkan uang muka (kalau ada) lewat keypad, lalu tekan Catat piutang.'));
   }
   function viewKasir(root){
     put(root,receiptCard(),lastCard(),pendingCard(),cartCard(),
@@ -1226,6 +1276,10 @@ input:focus-visible,button:focus-visible,select:focus-visible{outline:2px solid 
           fld('Nama toko',h('input',{id:'shop-name',type:'text',value:store.shop.name||'',onchange:function(e){store.shop.name=e.target.value.trim();save();toast('Profil toko disimpan')}}),'full'),
           fld('Alamat',h('input',{id:'shop-addr',type:'text',value:store.shop.addr||'',onchange:function(e){store.shop.addr=e.target.value.trim();save();toast('Profil toko disimpan')}}),'full'),
           fld('Telepon',h('input',{id:'shop-phone',type:'text',inputmode:'tel',value:store.shop.phone||'',onchange:function(e){store.shop.phone=e.target.value.trim();save();toast('Profil toko disimpan')}}),'full'),
+          fld('Rekening transfer (opsional)',h('input',{id:'shop-bank',type:'text',placeholder:'Contoh: BCA 1234567890 a.n. Nama Toko',value:store.shop.bank||'',onchange:function(e){store.shop.bank=e.target.value.trim();save();toast('Rekening disimpan')}}),'full'),
+          fld('Gambar QRIS (opsional)',h('input',{id:'shop-qris',type:'file',accept:'image/*',onchange:function(e){qrisPick(e.target.files&&e.target.files[0])}}),'full'),
+          store.shop.qris?h('div',{class:'full'},h('img',{src:store.shop.qris,alt:'QRIS toko',style:'display:block;max-width:180px;background:#fff;border-radius:8px'}),
+            h('button',{type:'button',class:'btn plain sm',onclick:function(){delete store.shop.qris;save();render()}},'Hapus gambar QRIS')):null,
           fld('Lebar kertas printer struk',h('select',{id:'shop-paper',onchange:function(e){store.shop.paper=parseInt(e.target.value,10)===80?80:58;save();toast('Lebar kertas disimpan')}},
             [58,80].map(function(w){return h('option',{value:String(w),selected:paperW()===w},w+' mm'+(w===58?' (printer kecil)':''))})),'full')),
         h('div',{class:'btns'},
@@ -1659,6 +1713,7 @@ input:focus-visible,button:focus-visible,select:focus-visible{outline:2px solid 
     return{label:rangeLabel(),sales:sales,exps:exps,omzet:omzet,qty:qty,top:top,hpp:hpp,noCost:noCost,
       disc:sum(sales,function(x){return x.disc||0}),
       kotor:omzet-hpp,biaya:biaya,bersih:omzet-hpp-biaya,keluar:keluar,exOut:exOut,purOut:purOut,refund:refund,retVal:retVal,
+      transfer:sum(sales.filter(function(x){return mOf(x)==='transfer'}),function(x){return x.total}),qris:sum(sales.filter(function(x){return mOf(x)==='qris'}),function(x){return x.total}),
       cashSales:cashSales,payIn:payIn,prev:prev,end:prev+cashSales+payIn-keluar,
       piutang:sum(openDebts(),debtLeft),hutang:sum(openPur(),purLeft)};
   }
@@ -1714,7 +1769,7 @@ input:focus-visible,button:focus-visible,select:focus-visible{outline:2px solid 
       R.sales.slice().sort(function(a,b){return a.t-b.t}).forEach(function(s){
         var d=debtOfSale(s);
         s.items.forEach(function(x,i){rows.push([fmtDT(s.t),s.no||s.id,s.cust||'',x.n,x.q,x.p,x.c||0,x.p*x.q,(x.p-(x.c||0))*x.q,
-          i===0?(s.disc||0):'',i===0?s.total:'',i===0?(s.paid!=null?s.paid:s.total):'',i===0?(d?(debtLeft(d)>0?'Piutang':'Piutang lunas'):'Tunai'):''])});
+          i===0?(s.disc||0):'',i===0?s.total:'',i===0?(s.paid!=null?s.paid:s.total):'',i===0?(d?(debtLeft(d)>0?'Piutang':'Piutang lunas'):METODE[mOf(s)]):''])});
       });
       var ws2=X.utils.aoa_to_sheet(rows);ws2['!cols']=[{wch:18},{wch:12},{wch:16},{wch:28},{wch:8},{wch:12},{wch:12},{wch:12},{wch:12},{wch:14},{wch:14},{wch:12},{wch:14}];
       X.utils.book_append_sheet(wb,ws2,'Transaksi');
@@ -1790,6 +1845,7 @@ input:focus-visible,button:focus-visible,select:focus-visible{outline:2px solid 
           h('div',{class:'prow'},h('span',null,'Saldo sebelumnya'),h('b',{class:'pv num'},rp(R.prev))),
           h('div',{class:'prow'},h('span',null,'Penjualan tunai'),h('b',{class:'pv num'},'+ '+rp(R.cashSales))),
           h('div',{class:'prow'},h('span',null,'Pembayaran piutang'),h('b',{class:'pv num'},'+ '+rp(R.payIn))),
+          (R.transfer+R.qris)>0?h('div',{class:'small muted',style:'padding:0 0 8px'},'Tidak masuk laci uang: Transfer '+rp(R.transfer)+' · QRIS '+rp(R.qris)):null,
           h('div',{class:'prow'},h('span',null,'Kas keluar'),h('b',{class:'pv num'+(R.keluar?' neg':'')},'- '+rp(R.keluar))),
           R.keluar?h('div',{class:'small muted',style:'padding:0 0 8px'},'Biaya dan lainnya '+rp(R.exOut)+' · Bayar stok/supplier '+rp(R.purOut)+' · Refund retur '+rp(R.refund)):null,
           h('div',{class:'prow end'},h('span',null,'Saldo akhir'),h('b',{class:'pv num'},rp(R.end)))),
@@ -1851,7 +1907,7 @@ input:focus-visible,button:focus-visible,select:focus-visible{outline:2px solid 
               h('div',{style:'overflow-wrap:anywhere'},s.items.map(function(x){return x.q+'× '+x.n}).join(', ')),
               h('div',{class:'small muted num'},
                 (s.disc>0?'Diskon '+rp(s.disc)+' · ':'')+
-                (s.debtId?(dbt?(debtLeft(dbt)>0?'Piutang, sisa '+rp(debtLeft(dbt)):'Piutang lunas'):'Piutang'):'Diterima '+rp(paid)+' · Kembalian '+rp(paid-s.total)))),
+                (s.debtId?(dbt?(debtLeft(dbt)>0?'Piutang, sisa '+rp(debtLeft(dbt)):'Piutang lunas'):'Piutang'):(nonCash(s)?'Dibayar lewat '+METODE[mOf(s)]:'Diterima '+rp(paid)+' · Kembalian '+rp(paid-s.total))))),
             h('div',{style:'text-align:right'},h('div',{class:'num',style:'font-weight:600'},rp(s.total)),
               h('div',{class:'row noprint',style:'justify-content:flex-end;flex-wrap:wrap;margin-top:4px'},
                 h('button',{class:'btn sm ghost',onclick:function(){S.receipt=s;S.wa=s.phone||'';S.tab='kasir';render();window.scrollTo(0,0)}},'Struk'),
