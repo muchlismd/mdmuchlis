@@ -279,7 +279,40 @@ input:focus-visible,button:focus-visible,select:focus-visible{outline:2px solid 
         store.shop.paper=store.shop.paper===80?80:58;
       }}
   }catch(e){}
-  function save(){try{localStorage.setItem(KEY,JSON.stringify(store))}catch(e){}}
+  var saveBad=false;
+  function save(){
+    try{localStorage.setItem(KEY,JSON.stringify(store));saveBad=false}catch(e){saveBad=true}
+    var w=document.getElementById('saveWarn');
+    if(saveBad&&!w){
+      w=document.createElement('div');w.id='saveWarn';w.setAttribute('role','alert');
+      w.style.cssText='position:fixed;left:0;right:0;top:0;z-index:200;background:#B3261E;color:#fff;padding:max(10px,env(safe-area-inset-top,0px)) 14px 10px;font-weight:600;text-align:center';
+      var b=document.createElement('button');b.type='button';b.textContent='Unduh cadangan';b.className='btn sm';b.style.cssText='margin-left:8px;background:#fff;color:#B3261E;border-color:#fff';b.onclick=backup;
+      w.append('Data TIDAK tersimpan. Penyimpanan penuh atau diblokir.',b);document.body.append(w);
+    }else if(!saveBad&&w)w.remove();
+    return !saveBad;
+  }
+  function backup(){
+    var url=URL.createObjectURL(new Blob([JSON.stringify({app:'kasirscan',t:Date.now(),store:store})],{type:'application/json'}));
+    var a=document.createElement('a'),d=new Date();
+    a.href=url;a.download='cadangan-kasir-'+d.getFullYear()+'-'+('0'+(d.getMonth()+1)).slice(-2)+'-'+('0'+d.getDate()).slice(-2)+'.json';
+    document.body.append(a);a.click();a.remove();setTimeout(function(){URL.revokeObjectURL(url)},10000);
+  }
+  function restore(input){
+    var file=input.files&&input.files[0];if(!file)return;
+    var fr=new FileReader();
+    fr.onload=function(){
+      var d,ok=false;
+      try{
+        var j=JSON.parse(fr.result);d=j.store;
+        ok=j.app==='kasirscan'&&Array.isArray(d.products)&&Array.isArray(d.sales)&&d.products.every(function(p){return p&&p.id&&typeof p.name==='string'})&&d.sales.every(function(x){return x&&Array.isArray(x.items)});
+      }catch(e){}
+      input.value='';
+      if(!ok){toast('File ini bukan cadangan Kasir Scan yang utuh');return}
+      if(!window.confirm('Ganti SEMUA data di HP ini dengan cadangan berisi '+d.products.length+' produk dan '+d.sales.length+' transaksi?'))return;
+      try{localStorage.setItem(KEY,JSON.stringify(d));location.reload()}catch(e){toast('Gagal memulihkan, penyimpanan penuh. Data lama tidak berubah.')}
+    };
+    fr.readAsText(file);
+  }
   function byId(id){return store.products.find(function(p){return p.id===id})}
   function byCode(c){return store.products.find(function(p){return p.code===c})}
   /* kode dus 14 angka (GTIN-14 / ITF-14): angka pertama = jenis kemasan, 12 angka berikutnya = kode satuan tanpa angka cek */
@@ -340,7 +373,7 @@ input:focus-visible,button:focus-visible,select:focus-visible{outline:2px solid 
   }
   function cartTotal(){return calcCart().total}
   var toastTimer;
-  function toast(msg){var t=$('toast');t.textContent=msg;t.hidden=false;clearTimeout(toastTimer);toastTimer=setTimeout(function(){t.hidden=true},2800)}
+  function toast(msg){var t=$('toast');t.textContent=saveBad?'Gagal disimpan. Unduh cadangan sekarang.':msg;t.hidden=false;clearTimeout(toastTimer);toastTimer=setTimeout(function(){t.hidden=true},2800)}
   function startOfDay(t){var d=new Date(t);d.setHours(0,0,0,0);return d.getTime()}
   function dayKey(t){var d=new Date(t);return d.getFullYear()+'-'+(d.getMonth()+1)+'-'+d.getDate()}
   function fmtDT(t){return new Date(t).toLocaleString('id-ID',{day:'2-digit',month:'2-digit',year:'numeric',hour:'2-digit',minute:'2-digit'})}
@@ -701,10 +734,16 @@ input:focus-visible,button:focus-visible,select:focus-visible{outline:2px solid 
     else if(S.paid.length<9)S.paid=(S.paid+k).replace(/^0+/,'');
     drawPay();
   }
+  /* nomor tidak dipakai ulang walau transaksi dihapus */
+  function lastSeq(t){
+    var k=dayKey(t),m=store.lastNo&&store.lastNo.k===k?store.lastNo.n:0;
+    store.sales.forEach(function(x){if(dayKey(x.t)===k){var n=parseInt(String(x.no||'').split('-')[1],10);if(n>m)m=n}});
+    return m;
+  }
   function nextNo(t){
-    var k=dayKey(t),n=store.sales.filter(function(s){return dayKey(s.t)===k}).length+1;
-    var d=new Date(t),yy=String(d.getFullYear()).slice(2),mm=('0'+(d.getMonth()+1)).slice(-2),dd=('0'+d.getDate()).slice(-2);
-    return 'KS'+yy+mm+dd+'-'+('00'+n).slice(-3);
+    var d=new Date(t),yy=String(d.getFullYear()).slice(2),mm=('0'+(d.getMonth()+1)).slice(-2),dd=('0'+d.getDate()).slice(-2),n=String(lastSeq(t)+1);
+    while(n.length<3)n='0'+n;
+    return 'KS'+yy+mm+dd+'-'+n;
   }
   function pay(asDebt){
     var items=cartItems();if(!items.length)return;
@@ -730,6 +769,7 @@ input:focus-visible,button:focus-visible,select:focus-visible{outline:2px solid 
         sale.paid=paid;sale.cash=total;
       }
     }
+    store.lastNo={k:dayKey(t),n:lastSeq(t)+1};
     store.sales.push(sale);
     items.forEach(function(x){changeStock(x.p,-x.q*x.per,'jual',sale.no)});
     save();resetCart();S.last=null;S.receipt=sale;S.wa=sale.phone||'';
@@ -1267,6 +1307,10 @@ input:focus-visible,button:focus-visible,select:focus-visible{outline:2px solid 
                   else{if(v)p.code=v;else delete p.code;save()}}}))),
             advCard(p));
         })):h('div',{class:'empty'},'Belum ada produk.')),
+      h('section',{class:'card'},h('h2',null,'Cadangan data'),
+        h('p',{class:'small muted',style:'margin:0'},'Unduh cadangan secara berkala, lalu simpan di luar HP ini (Google Drive atau kirim ke WhatsApp sendiri).'),
+        h('button',{type:'button',class:'btn',onclick:backup},'Unduh cadangan'),
+        fld('Pulihkan dari file cadangan',h('input',{id:'restore',type:'file',accept:'.json,application/json',onchange:function(e){restore(e.target)}}))),
       h('section',{class:'card'},h('h2',null,'Profil toko'),
         h('p',{class:'small muted',style:'margin:0'},'Tampil di bagian atas struk.'),
         h('div',{class:'fgrid'},
@@ -1825,6 +1869,7 @@ input:focus-visible,button:focus-visible,select:focus-visible{outline:2px solid 
       })):h('div',{class:'empty'},'Belum ada kas keluar pada periode ini.'));
   }
   function deleteSale(s){
+    if(dayKey(s.t)===dayKey(Date.now()))store.lastNo={k:dayKey(s.t),n:lastSeq(s.t)};
     s.items.forEach(function(x){var p=x.pid&&byId(x.pid);if(p)changeStock(p,(x.u||x.q),'batal','Hapus '+(s.no||''))});
     store.sales=store.sales.filter(function(y){return y.id!==s.id});
     if(s.debtId)store.debts=store.debts.filter(function(d){return d.id!==s.debtId});
@@ -1916,7 +1961,7 @@ input:focus-visible,button:focus-visible,select:focus-visible{outline:2px solid 
                   else{S.delSale=s.id;render()}}},confirming?'Yakin?':'Hapus'))));
         })):h('div',{class:'empty'},'Belum ada transaksi pada periode ini.'),
         sales.length>30?h('p',{class:'small muted',style:'margin:0'},'Menampilkan 30 transaksi terbaru. PDF dan Excel memuat semuanya.'):null,
-        h('p',{class:'small muted noprint',style:'margin:0'},'Data tersimpan di browser perangkat ini. Unduh Excel secara berkala sebagai cadangan.')));
+        h('p',{class:'small muted noprint',style:'margin:0'},'Data tersimpan di browser perangkat ini. Unduh cadangan secara berkala di tab Produk.')));
   }
 
   /* ---------- shell ---------- */

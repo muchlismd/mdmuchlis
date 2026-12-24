@@ -1,6 +1,6 @@
 /* Service worker Kasir Scan (versi offline). Hanya menangani kasir-offline.html,
    ikon, dan pustaka CDN. kasir-scan.html (versi online) tidak disentuh. */
-var VER='kasir-offline-v1';
+var VER='kasir-offline-v2';
 var CORE=['./kasir-offline.html','./manifest.json','./icon-192.png','./icon-512.png'];
 var LIBS=[
   'https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js',
@@ -13,7 +13,7 @@ var HOSTS=['cdnjs.cloudflare.com','cdn.jsdelivr.net','fonts.googleapis.com','fon
 
 self.addEventListener('install',function(e){
   e.waitUntil(caches.open(VER).then(function(c){
-    return c.addAll(CORE).then(function(){
+    return c.addAll(CORE).then(function(){return c.add('./config.js').catch(function(){})}).then(function(){
       /* pustaka CDN dicoba satu per satu; gagal satu tidak membatalkan pemasangan */
       return Promise.all(LIBS.map(function(u){return fetch(u).then(function(r){if(r.ok)return c.put(u,r)}).catch(function(){})}));
     });
@@ -28,8 +28,8 @@ function timeout(ms){return new Promise(function(_,rej){setTimeout(function(){re
 self.addEventListener('fetch',function(e){
   var req=e.request;if(req.method!=='GET')return;
   var url=new URL(req.url);
-  var mine=url.origin===self.location.origin&&/\/(kasir-offline\.html|manifest\.json|icon-192\.png|icon-512\.png)$/.test(url.pathname);
-  var isHtml=mine&&/kasir-offline\.html$/.test(url.pathname);
+  var mine=url.origin===self.location.origin&&/\/(kasir-offline\.html|config\.js|manifest\.json|icon-192\.png|icon-512\.png)$/.test(url.pathname);
+  var isHtml=mine&&/(kasir-offline\.html|config\.js)$/.test(url.pathname);
   if(isHtml){
     /* utamakan versi terbaru saat ada internet; kalau lambat atau mati, pakai simpanan */
     var key=url.origin+url.pathname;
