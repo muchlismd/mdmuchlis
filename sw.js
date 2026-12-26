@@ -1,13 +1,13 @@
 /* Service worker Kasir Scan (versi offline). Hanya menangani kasir-offline.html,
    ikon, dan pustaka CDN. kasir-scan.html (versi online) tidak disentuh. */
-var VER='kasir-offline-v2';
+var VER='kasir-offline-v3';
 var CORE=['./kasir-offline.html','./manifest.json','./icon-192.png','./icon-512.png'];
 var LIBS=[
   'https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js',
   'https://cdnjs.cloudflare.com/ajax/libs/jspdf-autotable/3.5.31/jspdf.plugin.autotable.min.js',
   'https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js',
   'https://cdn.jsdelivr.net/npm/@zxing/library@0.21.3/umd/index.min.js',
-  'https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Space+Grotesk:wght@500;700&display=swap'
+  'https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Space+Grotesk:wght@500;700&display=swap'
 ];
 var HOSTS=['cdnjs.cloudflare.com','cdn.jsdelivr.net','fonts.googleapis.com','fonts.gstatic.com'];
 
